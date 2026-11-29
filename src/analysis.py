@@ -117,10 +117,14 @@ COVID_START, COVID_END = "202001", "202112"
 # 상관계수를 구할 금리 열과 화면에 보일 이름
 RATE_TYPES = {"base_rate": "수준", "rate_change": "변화폭"}
 
-# 짝이 이보다 적으면 상관계수를 구하지 않는다
-MIN_PAIRS = 3
+# 짝이 이보다 적으면 상관계수를 구하지 않는다 (짝이 적으면 우연히 큰 상관이 나오기 쉽다)
+MIN_PAIRS = 6
 
-LAG_COLUMNS = ["C1", "C1_NM", "group", "rate_type", "lag", "corr", "pairs"]
+# 분석에 쓰인 달이 이보다 적으면 결과가 정확하지 않을 수 있다고 안내한다
+SHORT_PERIOD_MONTHS = 12
+
+# reason: 상관계수를 구하지 못한 이유 (구했으면 빈 값)
+LAG_COLUMNS = ["C1", "C1_NM", "group", "rate_type", "lag", "corr", "pairs", "reason"]
 
 
 def add_months(year_month, months):
@@ -133,6 +137,21 @@ def add_months(year_month, months):
 def in_period(year_month, start, end):
     """연월이 start~end 안에 있으면 True"""
     return (year_month >= start) & (year_month <= end)
+
+
+def correlation_with_reason(valid, column):
+    """판매 전년동월비와 금리 열의 상관계수를 구한다. 구할 수 없으면 빈 값과 이유를 돌려준다.
+
+    반환: (상관계수, 이유) — 구했으면 이유는 None
+    """
+    if len(valid) < MIN_PAIRS:
+        return float("nan"), f"짝 개수 부족 ({len(valid)}개, {MIN_PAIRS}개 이상 필요)"
+    # 값이 하나뿐이면 움직임이 없어 상관계수를 정의할 수 없다
+    if valid[column].nunique() <= 1:
+        return float("nan"), "기간 중 금리 변동 없음"
+    if valid["sales_yoy"].nunique() <= 1:
+        return float("nan"), "기간 중 판매 증감률 변동 없음"
+    return valid["sales_yoy"].corr(valid[column]), None
 
 
 def lag_correlations(sales, rates, max_lag, start, end, exclude_covid=False):
@@ -161,10 +180,10 @@ def lag_correlations(sales, rates, max_lag, start, end, exclude_covid=False):
         for (code, name, group), part in pairs.groupby(["C1", "C1_NM", "group"]):
             for column, label in RATE_TYPES.items():
                 valid = part[["sales_yoy", column]].dropna()
-                corr = valid["sales_yoy"].corr(valid[column]) if len(valid) >= MIN_PAIRS else float("nan")
+                corr, reason = correlation_with_reason(valid, column)
                 rows.append({
                     "C1": code, "C1_NM": name, "group": group, "rate_type": label,
-                    "lag": k, "corr": corr, "pairs": len(valid),
+                    "lag": k, "corr": corr, "pairs": len(valid), "reason": reason,
                 })
     return pd.DataFrame(rows, columns=LAG_COLUMNS)
 
@@ -190,6 +209,34 @@ def sensitivity_ranking(lags):
     )
     best["rank"] = best.groupby("rate_type").cumcount() + 1
     return best[RANK_COLUMNS].reset_index(drop=True)
+
+
+EXCLUDED_COLUMNS = ["C1", "C1_NM", "group", "rate_type", "reason"]
+
+# 시차별 상관 표에 아예 나오지 않는 상품군(짝지을 달이 하나도 없음)의 이유
+NO_PAIRS_REASON = "기간 안에 짝지을 달 없음"
+
+
+def excluded_products(lags, ranking, products):
+    """선택한 상품군 중 순위에 오르지 못한 것과 그 이유를 모은다.
+
+    products: 선택한 상품군 표 (C1, C1_NM, group)
+    이유는 짝이 가장 많았던 시차의 이유를 쓴다 (같으면 짧은 시차).
+    """
+    rate_types = pd.DataFrame({"rate_type": list(RATE_TYPES.values())})
+    candidates = products.merge(rate_types, how="cross")
+
+    # 순위에 있는 (상품군, 금리 기준)은 빼고 남은 것만 고른다
+    marked = candidates.merge(ranking[["C1", "rate_type"]], on=["C1", "rate_type"], how="left", indicator=True)
+    missing = marked[marked["_merge"] == "left_only"].drop(columns="_merge")
+
+    reasons = (
+        lags.sort_values(["pairs", "lag"], ascending=[False, True])
+        .drop_duplicates(["C1", "rate_type"])[["C1", "rate_type", "reason"]]
+    )
+    result = missing.merge(reasons, on=["C1", "rate_type"], how="left")
+    result["reason"] = result["reason"].fillna(NO_PAIRS_REASON)
+    return result.reindex(columns=EXCLUDED_COLUMNS).reset_index(drop=True)
 
 
 HIKE_CUT_COLUMNS = ["C1", "C1_NM", "group", "hike_avg", "cut_avg", "hike_months", "cut_months"]
@@ -295,6 +342,26 @@ def validate_inputs(products, start, end, index_type, max_lag, all_products, fir
         raise ValueError(f"최대 시차는 0~{MAX_LAG_LIMIT}개월 사이의 정수로 입력하세요.")
 
 
+def period_warnings(sales, start, end, exclude_covid):
+    """분석에 실제로 쓰인 달이 12개월보다 적으면 안내 문장을 돌려준다 (없으면 빈 목록).
+
+    고른 기간이 아니라 실제로 쓰인 달을 센다. 코로나 제외를 켜면 그만큼 줄어든다.
+    """
+    used = sales.loc[sales["sales_yoy"].notna(), "year_month"]
+    used = used[in_period(used, start, end)]
+    if exclude_covid:
+        used = used[~in_period(used, COVID_START, COVID_END)]
+    count = used.nunique()
+    if count >= SHORT_PERIOD_MONTHS:
+        return []
+    if count == 0:
+        return ["분석에 쓸 수 있는 달이 없습니다. 기간을 늘리거나 코로나 제외를 꺼 보세요."]
+    return [
+        f"분석에 쓰인 기간이 {count}개월로 {SHORT_PERIOD_MONTHS}개월보다 짧아, "
+        "상관계수가 우연히 크게 나올 수 있습니다. 결과를 참고용으로만 보세요."
+    ]
+
+
 def run_analysis(products=None, start=None, end=None, index_type="계절조정지수",
                  max_lag=6, exclude_covid=False, data=None, info=None):
     """조건을 받아 분석 결과를 한 번에 돌려준다. 서버와 화면은 이 함수를 부른다.
@@ -302,6 +369,7 @@ def run_analysis(products=None, start=None, end=None, index_type="계절조정�
     products: 상품군 코드 목록 (기본값: 전체 15개)
     start, end: 분석 기간 YYYYMM (기본값: 전년동월비를 구할 수 있는 처음~끝 달)
     잘못된 입력이면 ValueError, 결과가 0건이면 빈 표와 안내 문장을 돌려준다.
+    순위에서 빠진 상품군은 excluded 표에 이유와 함께, 짧은 기간 안내는 meta["warnings"]에 담는다.
     """
     if data is None:
         data, info = load_data()
@@ -324,6 +392,12 @@ def run_analysis(products=None, start=None, end=None, index_type="계절조정�
     sales = with_yoy[(with_yoy["ITM_ID"] == INDEX_CODES[index_type]) & with_yoy["C1"].isin(products)]
     lags = lag_correlations(sales, rates, max_lag, start, end, exclude_covid)
     ranking = sensitivity_ranking(lags)
+    chosen = (
+        data.loc[data["C1"].isin(products), ["C1", "C1_NM", "group"]]
+        .drop_duplicates("C1")
+        .sort_values("C1")
+    )
+    excluded = excluded_products(lags, ranking, chosen)
     hike_cut = hike_cut_average(sales, rates, start, end, exclude_covid)
 
     # 보합월(변화폭 0) 개수: 인상기·인하기 비교에서 뺀 달
@@ -341,10 +415,12 @@ def run_analysis(products=None, start=None, end=None, index_type="계절조정�
         "exclude_covid": exclude_covid,
         "products": len(products),
         "flat_months": flat_months,
+        "warnings": period_warnings(sales, start, end, exclude_covid),
     }
     return {
         "lag_corr": lags,
         "ranking": ranking,
+        "excluded": excluded,
         "hike_cut": hike_cut,
         "summary": {label: summary_text(ranking, label) for label in RATE_TYPES.values()},
         "meta": meta,
@@ -384,5 +460,12 @@ if __name__ == "__main__":
             print(f"{kwargs} → {error}")
 
     empty = run_analysis(start="202003", end="202110", exclude_covid=True)
-    print(f"\n[결과 0건 확인] 2020.03~2021.10 + 코로나 제외 → 순위 {len(empty['ranking'])}행")
+    print(f"\n[결과 0건 확인] 2020.03~2021.10 + 코로나 제외 → 순위 {len(empty['ranking'])}행, "
+          f"빠진 상품군 {len(empty['excluded'])}행")
     print(empty["summary"]["변화폭"])
+    print(empty["meta"]["warnings"])
+
+    short = run_analysis(start="202301", end="202409")
+    print(f"\n[짧은 기간·금리 고정 확인] 2023.01~2024.09 → 순위 {len(short['ranking'])}행, "
+          f"빠진 상품군 {len(short['excluded'])}행, 안내 {short['meta']['warnings']}")
+    print(short["excluded"]["reason"].value_counts().to_string())

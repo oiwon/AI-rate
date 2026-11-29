@@ -125,6 +125,42 @@ def test_lag_correlation_is_empty_when_too_few_pairs():
     assert lags["corr"].isna().all()
 
 
+@pytest.mark.parametrize("count, computed", [(5, False), (6, True)])
+def test_lag_correlation_needs_six_pairs(count, computed):
+    """짝이 5개면 빈 값과 '짝 개수 부족', 6개면 계산한다."""
+    months = month_list(2016, count)
+    sales = pd.DataFrame({
+        "year_month": months, "C1": "G11", "C1_NM": "승용차", "group": "내구재",
+        "sales_yoy": [1.0, 3.0, 2.0, 5.0, 4.0, 6.0][:count],
+    })
+    rates = pd.DataFrame({
+        "year_month": months, "base_rate": [1.0, 1.5, 1.5, 2.0, 2.0, 2.5][:count],
+        "rate_change": [0.0, 0.5, 0.0, 0.5, 0.0, 0.5][:count],
+    })
+    lags = analysis.lag_correlations(sales, rates, max_lag=0, start=months[0], end=months[-1])
+    level = lags[lags["rate_type"] == "수준"].iloc[0]
+
+    if computed:
+        assert not math.isnan(level["corr"])
+        assert level["reason"] is None
+    else:
+        assert math.isnan(level["corr"])
+        assert level["reason"].startswith("짝 개수 부족")
+
+
+def test_lag_correlation_reason_when_rate_never_changes():
+    months = month_list(2016, 8)
+    sales = pd.DataFrame({
+        "year_month": months, "C1": "G11", "C1_NM": "승용차", "group": "내구재",
+        "sales_yoy": [1.0, 3.0, 2.0, 5.0, 4.0, 6.0, 2.0, 1.0],
+    })
+    rates = pd.DataFrame({"year_month": months, "base_rate": [3.5] * 8, "rate_change": [0.0] * 8})
+    lags = analysis.lag_correlations(sales, rates, max_lag=0, start=months[0], end=months[-1])
+
+    assert lags["corr"].isna().all()
+    assert (lags["reason"] == "기간 중 금리 변동 없음").all()
+
+
 # ---------- 민감도 순위 ----------
 
 def test_ranking_orders_by_absolute_correlation():
@@ -182,6 +218,25 @@ def test_run_analysis_default(three_years):
     assert result["meta"]["end"] == "201712"
     assert len(result["ranking"]) == 4          # 상품군 2개 × 수준·변화폭
     assert set(result["summary"]) == {"수준", "변화폭"}
+    assert result["excluded"].empty
+    assert result["meta"]["warnings"] == []
+
+
+def test_run_analysis_lists_excluded_when_rate_is_fixed(three_years):
+    """2017년은 기준금리가 1.25%로 고정 → 수준은 계산 불가, 변화폭은 계산된다."""
+    result = analysis.run_analysis(data=three_years, start="201701", end="201712")
+    excluded = result["excluded"]
+
+    assert sorted(excluded["C1"]) == ["G14", "G31"]
+    assert (excluded["rate_type"] == "수준").all()
+    assert (excluded["reason"] == "기간 중 금리 변동 없음").all()
+    assert set(result["ranking"]["rate_type"]) == {"변화폭"}
+
+
+def test_run_analysis_warns_when_period_is_short(three_years):
+    result = analysis.run_analysis(data=three_years, start="201601", end="201608")
+    assert len(result["meta"]["warnings"]) == 1
+    assert "8개월" in result["meta"]["warnings"][0]
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -208,6 +263,10 @@ def test_run_analysis_returns_message_when_no_result(three_years):
     result = analysis.run_analysis(data=data, start="202003", end="202110", exclude_covid=True)
     assert result["ranking"].empty
     assert "결과가 없습니다" in result["summary"]["변화폭"]
+    # 상품군 2개 × 수준·변화폭이 모두 이유와 함께 빠진 목록에 나온다
+    assert len(result["excluded"]) == 4
+    assert (result["excluded"]["reason"] == analysis.NO_PAIRS_REASON).all()
+    assert "쓸 수 있는 달이 없습니다" in result["meta"]["warnings"][0]
 
 
 # ---------- load_data: 샘플 대체 ----------
