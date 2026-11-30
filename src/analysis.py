@@ -19,6 +19,14 @@ GROUP_BY_PREFIX = {"G1": "내구재", "G2": "준내구재", "G3": "비내구재"
 COLUMNS = ["year_month", "C1", "C1_NM", "ITM_ID", "retail_index", "base_rate", "collected_at"]
 
 
+class InputError(ValueError):
+    """사용자가 입력을 잘못했을 때 내는 오류 (서버는 400으로 돌려준다)"""
+
+
+class DataError(ValueError):
+    """데이터 파일에 문제가 있을 때 내는 오류 (서버는 503으로 돌려준다)"""
+
+
 def clean_numbers(data):
     """판매지수와 기준금리를 숫자로 바꾸고, 바꿀 수 없는 행은 뺀다.
 
@@ -99,7 +107,7 @@ def rate_table(data):
         .reset_index(drop=True)
     )
     if rates["year_month"].duplicated().any():
-        raise ValueError("같은 연월에 기준금리가 2개 이상 있습니다. 결합 파일을 확인하세요.")
+        raise DataError("같은 연월에 기준금리가 2개 이상 있습니다. 결합 파일을 확인하세요.")
 
     rates["prev_month"] = previous_year(rates["year_month"])
     last_year = rates[["year_month", "base_rate"]].rename(
@@ -323,23 +331,23 @@ def is_year_month(text):
 
 
 def validate_inputs(products, start, end, index_type, max_lag, all_products, first_month, last_month):
-    """입력값을 검사하고, 잘못되면 안내 메시지와 함께 ValueError를 낸다."""
+    """입력값을 검사하고, 잘못되면 안내 메시지와 함께 InputError를 낸다."""
     if not products:
-        raise ValueError("상품군을 하나 이상 선택하세요.")
+        raise InputError("상품군을 하나 이상 선택하세요.")
     unknown = sorted(set(products) - set(all_products))
     if unknown:
-        raise ValueError(f"없는 상품군 코드입니다: {', '.join(unknown)}")
+        raise InputError(f"없는 상품군 코드입니다: {', '.join(unknown)}")
     if index_type not in INDEX_CODES:
-        raise ValueError("지수 종류는 계절조정지수 또는 불변지수만 고를 수 있습니다.")
+        raise InputError("지수 종류는 계절조정지수 또는 불변지수만 고를 수 있습니다.")
     for label, value in (("시작", start), ("종료", end)):
         if not is_year_month(value):
-            raise ValueError(f"{label} 연월은 YYYYMM 형식(예: 201601)으로 입력하세요.")
+            raise InputError(f"{label} 연월은 YYYYMM 형식(예: 201601)으로 입력하세요.")
     if start > end:
-        raise ValueError("시작 연월이 종료 연월보다 늦습니다.")
+        raise InputError("시작 연월이 종료 연월보다 늦습니다.")
     if start < first_month or end > last_month:
-        raise ValueError(f"분석 기간은 {first_month}~{last_month} 안에서 고르세요.")
+        raise InputError(f"분석 기간은 {first_month}~{last_month} 안에서 고르세요.")
     if isinstance(max_lag, bool) or not isinstance(max_lag, int) or not 0 <= max_lag <= MAX_LAG_LIMIT:
-        raise ValueError(f"최대 시차는 0~{MAX_LAG_LIMIT}개월 사이의 정수로 입력하세요.")
+        raise InputError(f"최대 시차는 0~{MAX_LAG_LIMIT}개월 사이의 정수로 입력하세요.")
 
 
 def period_warnings(sales, start, end, exclude_covid):
@@ -368,7 +376,7 @@ def run_analysis(products=None, start=None, end=None, index_type="계절조정�
 
     products: 상품군 코드 목록 (기본값: 전체 15개)
     start, end: 분석 기간 YYYYMM (기본값: 전년동월비를 구할 수 있는 처음~끝 달)
-    잘못된 입력이면 ValueError, 결과가 0건이면 빈 표와 안내 문장을 돌려준다.
+    잘못된 입력이면 InputError, 데이터 파일 문제면 DataError, 결과가 0건이면 빈 표와 안내 문장을 돌려준다.
     순위에서 빠진 상품군은 excluded 표에 이유와 함께, 짧은 기간 안내는 meta["warnings"]에 담는다.
     """
     if data is None:
@@ -380,7 +388,7 @@ def run_analysis(products=None, start=None, end=None, index_type="계절조정�
     # 고를 수 있는 기간 = 전년동월비가 있는 달 (실제 데이터는 201601~202609)
     months = with_yoy.loc[with_yoy["sales_yoy"].notna(), "year_month"]
     if months.empty:
-        raise ValueError("전년동월비를 계산할 수 있는 데이터가 없습니다. 데이터 파일을 확인하세요.")
+        raise DataError("전년동월비를 계산할 수 있는 데이터가 없습니다. 데이터 파일을 확인하세요.")
     first_month, last_month = months.min(), months.max()
 
     all_products = sorted(data["C1"].unique())

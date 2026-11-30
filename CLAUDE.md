@@ -32,6 +32,7 @@
     1. .venv\Scripts\python.exe src/collect_ecos.py
     2. .venv\Scripts\python.exe src/collect_kosis.py
     3. .venv\Scripts\python.exe src/clean_merge.py
+    4. .venv\Scripts\python.exe -m uvicorn api:app --app-dir src  (FastAPI 서버, 확인: http://127.0.0.1:8000/docs)
 
 ## 작업 방식
 - 코드를 만들기 전에 계획을 설명하고 승인을 기다립니다.
