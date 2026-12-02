@@ -32,6 +32,13 @@ products = options["products"]
 period = options["period"]
 index_types = options["index_types"]
 max_lag = options["max_lag"]
+data_info = options.get("data", {})
+
+st.caption(
+    f"사용 데이터: {data_info.get('source', '정보 없음')} "
+    f"| 마지막 수집일: {data_info.get('collected_at', '정보 없음')} "
+    f"| 데이터 건수: {data_info.get('rows', 0):,}건"
+)
 
 st.caption(
     "데이터 출처: 한국은행 ECOS 기준금리 · "
@@ -260,7 +267,13 @@ if st.session_state.analysis_result is not None:
             }
         )
 
-        st.dataframe(filtered_ranking)
+        if filtered_ranking.empty:
+            st.info(
+                f"선택한 기간에는 금리 {selected_rate_type}에 대한 "
+                "민감도 순위를 계산할 수 없습니다."
+            )
+        else:
+            st.dataframe(filtered_ranking, hide_index=True)
 
         st.caption(
             "상관계수의 절댓값이 큰 순서입니다. "
@@ -343,7 +356,19 @@ if st.session_state.analysis_result is not None:
     if excluded_df.empty:
         st.info("분석에서 제외된 상품군이 없습니다.")
     else:
+        excluded_df = excluded_df.rename(
+            columns={
+                "C1_NM": "상품군",
+                "rate_type": "금리 기준",
+                "lag": "시차(개월)",
+                "corr": "상관계수",
+                "pairs": "관측값 수",
+                "reason": "제외 사유",
+            }
+        )
+
         st.dataframe(
             excluded_df,
+            hide_index=True,
             use_container_width=True,
         )
