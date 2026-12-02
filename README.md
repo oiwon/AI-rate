@@ -74,4 +74,60 @@ http://127.0.0.1:8000/docs
 
 ### 3-4. Streamlit 대시보드 실행
 
-FastAPI 서버
+
+FastAPI 서버를 실행한 상태에서 새 터미널을 열고, 프로젝트 최상위 폴더에서 다음 명령어를 실행합니다.
+
+```powershell
+.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+대시보드 접속 주소:
+
+http://localhost:8501
+
+FastAPI 서버와 Streamlit 대시보드는 서로 다른 터미널에서 실행해야 합니다.
+
+### 3-5. API 키 없이 실행하기
+
+ECOS와 KOSIS API 키가 없어도 이미 준비된 샘플 데이터를 이용해 대시보드를 실행할 수 있습니다.
+
+분석 서버는 `data/processed/merged.csv`가 있으면 실제 결합 데이터를 사용하고, 해당 파일이 없으면 `data/sample/merged_sample.csv`를 사용하는 구조입니다.
+
+샘플 데이터로 실행하려면 `data/sample/merged_sample.csv`가 있는지 확인하고, 실제 결합 데이터 파일이 없는 환경에서 위의 FastAPI 및 Streamlit 실행 명령어를 사용하면 됩니다.
+
+샘플 데이터는 일부 기간 및 상품군만 포함할 수 있으므로, 분석 가능한 범위와 결과는 실제 데이터 사용 시와 다를 수 있습니다. 대시보드의 분석 조건은 `/options`에서 제공되는 값을 따릅니다.
+
+## 4. 대시보드 사용 방법
+
+1. 왼쪽 사이드바에서 상품군을 선택합니다.
+2. 지수 종류와 분석 기간을 설정합니다.
+3. 최대 시차(0~12개월)를 선택합니다.
+4. 필요한 경우 코로나19 기간 제외 옵션을 선택합니다.
+5. **분석 실행** 버튼을 누릅니다.
+6. 분석 요약, 민감도 순위표, 시차별 상관계수 그래프, 금리 인상기·인하기 비교 결과를 확인합니다.
+
+분석 조건을 변경했다면 **분석 실행** 버튼을 다시 눌러야 새로운 조건이 반영됩니다.
+
+## 5. 주요 파일
+
+| 파일 | 설명 |
+|---|---|
+| `app.py` | Streamlit 대시보드 |
+| `src/api.py` | FastAPI 서버 |
+| `src/analysis.py` | 분석 코드 |
+| `src/clean_merge.py` | 데이터 정리 및 결합 |
+| `data/processed/merged.csv` | 실제 결합 데이터 |
+| `data/sample/merged_sample.csv` | 샘플 데이터 |
+| `requirements.txt` | Python 패키지 목록 |
+| `docs/count_check.md` | 데이터 건수 검증 |
+| `docs/progress.md` | 프로젝트 진행 상황 |
+
+## 6. 프로젝트 팀
+
+AI개발환경의이해 팀 A
+
+- 윤중빈: 데이터 수집 및 분석
+- 이경원: FastAPI 서버 및 샘플 데이터
+- 이상민: 데이터 결합·건수 검증, Streamlit 대시보드 및 실행 안내
+
+본 프로젝트는 대학 수업의 학습 및 분석 목적으로 제작되었습니다.

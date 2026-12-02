@@ -11,14 +11,7 @@ st.set_page_config(
 
 st.title("금리가 움직이면 무엇이 덜 팔리는가?")
 st.caption("기준금리와 상품군별 소매판매의 관계 분석")
-st.caption(
-    "데이터 출처: 한국은행 ECOS 기준금리 · "
-    "국가통계포털 KOSIS 소매판매액지수"
-)
 
-st.caption(
-    f"분석 가능 기간: {period['first']} ~ {period['last']}"
-)
 
 
 @st.cache_data(ttl=300)
@@ -39,6 +32,15 @@ products = options["products"]
 period = options["period"]
 index_types = options["index_types"]
 max_lag = options["max_lag"]
+
+st.caption(
+    "데이터 출처: 한국은행 ECOS 기준금리 · "
+    "국가통계포털 KOSIS 소매판매액지수"
+)
+
+st.caption(
+    f"분석 가능 기간: {period['first']} ~ {period['last']}"
+)
 
 st.sidebar.header("분석 조건")
 
