@@ -146,6 +146,12 @@ selected_products = st.sidebar.multiselect(
     "상품군",
     options=[p["C1_NM"] for p in products],
     default=[p["C1_NM"] for p in products],
+    # help는 마크다운이라 줄 끝에 공백 두 칸 + \n을 넣어야 줄이 바뀐다
+    help=(
+        "내구재: 승용차, 가전제품, 통신기기 및 컴퓨터, 가구, 기타내구재  \n"
+        "준내구재: 의복, 신발 및 가방, 오락 취미 경기용품, 기타준내구재  \n"
+        "비내구재: 음식료품, 의약품, 화장품, 서적 문구, 차량연료, 기타비내구재"
+    ),
 )
 
 selected_index = st.sidebar.selectbox(
